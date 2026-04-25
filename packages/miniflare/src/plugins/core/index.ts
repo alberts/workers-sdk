@@ -5,7 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import tls from "node:tls";
 import { TextEncoder } from "node:util";
-import { DEFAULT_CONTAINER_EGRESS_INTERCEPTOR_IMAGE } from "@cloudflare/containers-shared";
+import { getEgressInterceptorImage } from "@cloudflare/containers-shared";
 import { getTodaysCompatDate } from "@cloudflare/workers-utils";
 import { MockAgent } from "undici";
 import SCRIPT_ENTRY from "worker:core/entry";
@@ -1244,10 +1244,7 @@ function getWorkerScript(
  * container network interception for local dev.
  */
 function getContainerEgressInterceptorImage(): string {
-	return (
-		process.env.MINIFLARE_CONTAINER_EGRESS_IMAGE ??
-		DEFAULT_CONTAINER_EGRESS_INTERCEPTOR_IMAGE
-	);
+	return getEgressInterceptorImage();
 }
 
 /**

@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	generateContainerBuildId,
+	getEgressInterceptorImageForDocker,
 	resolveDockerHost,
 } from "@cloudflare/containers-shared";
 import {
@@ -92,6 +93,16 @@ const MODULE_RUNNER_PATH = "./workers/runner-worker/module-runner.js";
 const MODULE_RUNNER_LEGACY_PATH =
 	"./workers/runner-worker/module-runner-legacy.js";
 const WRAPPER_PATH = "__VITE_WORKER_ENTRY__";
+
+function getContainerEngine(dockerPath: string) {
+	return {
+		localDocker: {
+			socketPath: resolveDockerHost(dockerPath),
+			containerEgressInterceptorImage:
+				getEgressInterceptorImageForDocker(dockerPath),
+		},
+	};
+}
 
 /** Map that maps worker configPaths to their existing remote proxy session data (if any) */
 const remoteProxySessionsDataMap = new Map<
@@ -287,7 +298,7 @@ export async function getDevMiniflareOptions(
 							) {
 								const dockerPath = getDockerPath();
 								worker.config.dev.container_engine =
-									resolveDockerHost(dockerPath);
+									getContainerEngine(dockerPath);
 								containerBuildId = generateContainerBuildId();
 
 								const options = getContainerOptions({
@@ -603,7 +614,7 @@ export async function getPreviewMiniflareOptions(
 					workerConfig.dev.enable_containers
 				) {
 					const dockerPath = getDockerPath();
-					workerConfig.dev.container_engine = resolveDockerHost(dockerPath);
+					workerConfig.dev.container_engine = getContainerEngine(dockerPath);
 					containerBuildId = generateContainerBuildId();
 
 					const options = getContainerOptions({
