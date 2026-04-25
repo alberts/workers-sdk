@@ -8,6 +8,7 @@ import {
 	checkExposedPorts,
 	cleanupDuplicateImageTags,
 	runDockerCmd,
+	runDockerCmdWithOutput,
 	verifyDockerInstalled,
 } from "./utils";
 import type {
@@ -20,18 +21,111 @@ import type {
 export const DEFAULT_CONTAINER_EGRESS_INTERCEPTOR_IMAGE =
 	"cloudflare/proxy-everything:3cb1195@sha256:0ef6716c52430096900b150d84a3302057d6cd2319dae7987128c85d0733e3c8";
 
-export function getEgressInterceptorImage(): string {
+const CONTAINER_EGRESS_INTERCEPTOR_IMAGE_NAME = "cloudflare/proxy-everything";
+const CONTAINER_EGRESS_INTERCEPTOR_IMAGE_TAG = "3cb1195";
+const CONTAINER_EGRESS_INTERCEPTOR_IMAGE_DIGESTS = {
+	"linux/amd64":
+		"sha256:6b7ab58f31166045c25047ab81d707e6d7746efe6047eb9b06f43afd64cfc1c9",
+	"linux/arm64":
+		"sha256:78c7910f4575a511d928d7824b1cbcaec6b7c4bf4dbb3fafaeeae3104030e73c",
+} as const;
+
+type SupportedEgressInterceptorPlatform =
+	keyof typeof CONTAINER_EGRESS_INTERCEPTOR_IMAGE_DIGESTS;
+
+function isSupportedEgressInterceptorPlatform(
+	platform: string
+): platform is SupportedEgressInterceptorPlatform {
+	return platform in CONTAINER_EGRESS_INTERCEPTOR_IMAGE_DIGESTS;
+}
+
+function normalizeContainerArchitecture(
+	architecture: string
+): string | undefined {
+	switch (architecture) {
+		case "amd64":
+		case "x64":
+		case "x86_64":
+			return "amd64";
+		case "arm64":
+		case "aarch64":
+			return "arm64";
+		default:
+			return undefined;
+	}
+}
+
+function normalizeContainerPlatform(platform: string): string | undefined {
+	const [os, architecture] = platform.trim().split("/", 2);
+	const normalizedArchitecture =
+		architecture === undefined
+			? undefined
+			: normalizeContainerArchitecture(architecture);
+
+	if (os !== "linux" || normalizedArchitecture === undefined) {
+		return undefined;
+	}
+
+	return `${os}/${normalizedArchitecture}`;
+}
+
+function getNativeContainerPlatform(): string | undefined {
+	const normalizedArchitecture = normalizeContainerArchitecture(process.arch);
+
+	return normalizedArchitecture === undefined
+		? undefined
+		: `linux/${normalizedArchitecture}`;
+}
+
+export function getDockerContainerPlatform(
+	dockerPath: string
+): string | undefined {
+	try {
+		return normalizeContainerPlatform(
+			runDockerCmdWithOutput(dockerPath, [
+				"version",
+				"--format",
+				"{{.Server.Os}}/{{.Server.Arch}}",
+			])
+		);
+	} catch {
+		return undefined;
+	}
+}
+
+export function getDefaultContainerEgressInterceptorImage(
+	platform: string | undefined = getNativeContainerPlatform()
+): string {
+	const normalizedPlatform =
+		platform === undefined ? undefined : normalizeContainerPlatform(platform);
+
+	if (
+		normalizedPlatform === undefined ||
+		!isSupportedEgressInterceptorPlatform(normalizedPlatform)
+	) {
+		return DEFAULT_CONTAINER_EGRESS_INTERCEPTOR_IMAGE;
+	}
+
+	const digest = CONTAINER_EGRESS_INTERCEPTOR_IMAGE_DIGESTS[normalizedPlatform];
+	return `${CONTAINER_EGRESS_INTERCEPTOR_IMAGE_NAME}:${CONTAINER_EGRESS_INTERCEPTOR_IMAGE_TAG}@${digest}`;
+}
+
+export function getEgressInterceptorImage(platform?: string): string {
 	return (
 		process.env.MINIFLARE_CONTAINER_EGRESS_IMAGE ??
-		DEFAULT_CONTAINER_EGRESS_INTERCEPTOR_IMAGE
+		getDefaultContainerEgressInterceptorImage(platform)
 	);
+}
+
+export function getEgressInterceptorImageForDocker(dockerPath: string): string {
+	return getEgressInterceptorImage(getDockerContainerPlatform(dockerPath));
 }
 
 export async function pullEgressInterceptorImage(
 	dockerPath: string
 ): Promise<void> {
-	const image = getEgressInterceptorImage();
-	await runDockerCmd(dockerPath, ["pull", image, "--platform", "linux/amd64"]);
+	const image = getEgressInterceptorImageForDocker(dockerPath);
+	await runDockerCmd(dockerPath, ["pull", image]);
 }
 
 export async function pullImage(

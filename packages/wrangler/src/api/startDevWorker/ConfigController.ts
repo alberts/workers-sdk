@@ -1,6 +1,9 @@
 import assert from "node:assert";
 import path from "node:path";
-import { resolveDockerHost } from "@cloudflare/containers-shared";
+import {
+	getEgressInterceptorImageForDocker,
+	resolveDockerHost,
+} from "@cloudflare/containers-shared";
 import {
 	configFileName,
 	formatConfigSnippet,
@@ -8,6 +11,7 @@ import {
 	getDisableConfigWatching,
 	getDockerPath,
 	UserError,
+	type ContainerEngine,
 } from "@cloudflare/workers-utils";
 import { watch } from "chokidar";
 import { getWorkerRegistry } from "miniflare";
@@ -129,6 +133,7 @@ async function resolveDevConfig(
 
 	const useContainers =
 		config.dev.enable_containers && config.containers?.length;
+	const dockerPath = input.dev?.dockerPath ?? getDockerPath();
 
 	return {
 		auth,
@@ -158,16 +163,45 @@ async function resolveDevConfig(
 		multiworkerPrimary: input.dev?.multiworkerPrimary,
 		enableContainers:
 			input.dev?.enableContainers ?? config.dev.enable_containers,
-		dockerPath: input.dev?.dockerPath ?? getDockerPath(),
+		dockerPath,
 		containerEngine: useContainers
-			? (input.dev?.containerEngine ??
-				config.dev.container_engine ??
-				resolveDockerHost(input.dev?.dockerPath ?? getDockerPath()))
+			? getContainerEngineWithEgressImage(
+					input.dev?.containerEngine ?? config.dev.container_engine,
+					dockerPath
+				)
 			: undefined,
 		containerBuildId: input.dev?.containerBuildId,
 		generateTypes: input.dev?.generateTypes ?? config.dev.generate_types,
 		tunnel: input.dev?.tunnel,
 	} satisfies StartDevWorkerOptions["dev"];
+}
+
+function getContainerEngineWithEgressImage(
+	containerEngine: ContainerEngine | undefined,
+	dockerPath: string
+): ContainerEngine {
+	const containerEgressInterceptorImage =
+		getEgressInterceptorImageForDocker(dockerPath);
+	const resolvedContainerEngine =
+		containerEngine ?? resolveDockerHost(dockerPath);
+
+	if (typeof resolvedContainerEngine === "string") {
+		return {
+			localDocker: {
+				socketPath: resolvedContainerEngine,
+				containerEgressInterceptorImage,
+			},
+		};
+	}
+
+	return {
+		localDocker: {
+			...resolvedContainerEngine.localDocker,
+			containerEgressInterceptorImage:
+				resolvedContainerEngine.localDocker.containerEgressInterceptorImage ??
+				containerEgressInterceptorImage,
+		},
+	};
 }
 
 async function resolveBindings(
